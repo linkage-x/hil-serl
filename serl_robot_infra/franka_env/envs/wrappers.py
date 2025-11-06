@@ -208,7 +208,7 @@ class GripperCloseEnv(gym.ActionWrapper):
         return self.env.reset(**kwargs)
     
 class SpacemouseIntervention(gym.ActionWrapper):
-    def __init__(self, env, action_indices=None):
+    def __init__(self, env, action_indices=None, scale=None):
         super().__init__(env)
 
         self.gripper_enabled = True
@@ -218,6 +218,7 @@ class SpacemouseIntervention(gym.ActionWrapper):
         self.expert = SpaceMouseExpert()
         self.left, self.right = False, False
         self.action_indices = action_indices
+        self.scale = scale
 
     def action(self, action: np.ndarray) -> np.ndarray:
         """
@@ -227,23 +228,32 @@ class SpacemouseIntervention(gym.ActionWrapper):
         - action: spacemouse action if nonezero; else, policy action
         """
         expert_a, buttons = self.expert.get_action()
+        expert_a = expert_a.astype(np.float32, copy=False)
         self.left, self.right = tuple(buttons)
         intervened = False
-        
+
         if np.linalg.norm(expert_a) > 0.001:
             intervened = True
 
+        if self.scale is not None:
+            scale = np.asarray(self.scale, dtype=np.float32)
+            if scale.size == 1:
+                expert_a[:6] *= float(scale)
+            else:
+                count = min(scale.size, expert_a.shape[0])
+                expert_a[:count] *= scale[:count]
+
         if self.gripper_enabled:
-            if self.left:  # close gripper
+            if self.right:  # close gripper
                 gripper_action = np.random.uniform(-1, -0.9, size=(1,))
                 intervened = True
-            elif self.right:  # open gripper
+            elif self.left:  # open gripper
                 gripper_action = np.random.uniform(0.9, 1, size=(1,))
                 intervened = True
             else:
                 gripper_action = np.zeros((1,))
             expert_a = np.concatenate((expert_a, gripper_action), axis=0)
-            expert_a[:6] += np.random.uniform(-0.5, 0.5, size=6)
+            # expert_a[:6] += np.random.uniform(-0.5, 0.5, size=6)
 
         if self.action_indices is not None:
             filtered_expert_a = np.zeros_like(expert_a)
@@ -289,19 +299,19 @@ class DualSpacemouseIntervention(gym.ActionWrapper):
 
 
         if self.gripper_enabled:
-            if self.left1:  # close gripper
+            if self.left2:  # close gripper
                 left_gripper_action = np.random.uniform(-1, -0.9, size=(1,))
                 intervened = True
-            elif self.left2:  # open gripper
+            elif self.left1:  # open gripper
                 left_gripper_action = np.random.uniform(0.9, 1, size=(1,))
                 intervened = True
             else:
                 left_gripper_action = np.zeros((1,))
 
-            if self.right1:  # close gripper
+            if self.right2:  # close gripper
                 right_gripper_action = np.random.uniform(-1, -0.9, size=(1,))
                 intervened = True
-            elif self.right2:  # open gripper
+            elif self.right1:  # open gripper
                 right_gripper_action = np.random.uniform(0.9, 1, size=(1,))
                 intervened = True
             else:

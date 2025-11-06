@@ -34,16 +34,39 @@ class EncodingWrapper(nn.Module):
         # encode images with encoder
         encoded = []
         for image_key in self.image_keys:
-            image = observations[image_key]
-            if not is_encoded:
-                if self.enable_stacking:
-                    # Combine stacking and channels into a single dimension
+            image = jnp.asarray(observations[image_key])
+            encoder_module = self.encoder[image_key]
+            has_pretrained = hasattr(encoder_module, "pretrained_encoder") and (
+                encoder_module.pretrained_encoder is not None
+            )
+
+            # For pretrained encoders, keep RGB channels intact and encode each frame separately.
+            if (
+                not is_encoded
+                and self.enable_stacking
+                and has_pretrained
+                and image.ndim in (4, 5)
+            ):
+                if image.ndim == 4:
+                    # Treat temporal axis as batch for encoding
+                    encoded_frames = encoder_module(image, train=train, encode=True)
+                    encoded_frames = jnp.reshape(encoded_frames, (encoded_frames.shape[0], -1))
+                    image = jnp.reshape(encoded_frames, (-1,))
+                else:
+                    batch_size, stack_len = image.shape[:2]
+                    flat_frames = rearrange(image, "B T H W C -> (B T) H W C")
+                    encoded_frames = encoder_module(flat_frames, train=train, encode=True)
+                    encoded_frames = jnp.reshape(encoded_frames, (batch_size, stack_len, -1))
+                    image = jnp.reshape(encoded_frames, (batch_size, -1))
+            else:
+                if not is_encoded and self.enable_stacking:
+                    # Combine stacking and channels into a single dimension for non-pretrained encoders
                     if len(image.shape) == 4:
                         image = rearrange(image, "T H W C -> H W (T C)")
                     if len(image.shape) == 5:
                         image = rearrange(image, "B T H W C -> B H W (T C)")
 
-            image = self.encoder[image_key](image, train=train, encode=not is_encoded)
+                image = encoder_module(image, train=train, encode=not is_encoded)
 
             if stop_gradient:
                 image = jax.lax.stop_gradient(image)

@@ -33,7 +33,11 @@ def key_callback(keycode):
 env.reset()
 
 # Create the dual viewer
-dual_viewer = DualMujocoViewer(env.unwrapped.model, env.unwrapped.data)
+dual_viewer = DualMujocoViewer(
+    env.unwrapped.model,
+    env.unwrapped.data,
+    camera_ids=getattr(env.unwrapped, "camera_id", None),
+)
 
 with dual_viewer as viewer:
     start = time.time()

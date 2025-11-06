@@ -57,7 +57,7 @@ class SpaceMouseExpert:
         """Returns the latest action and button state of the SpaceMouse."""
         action = self.latest_data["action"]
         buttons = self.latest_data["buttons"]
-        return np.array(action), buttons
+        return np.array(action, dtype=np.float32), buttons
     
     def close(self):
         # pyspacemouse.close()

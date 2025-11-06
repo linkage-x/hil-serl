@@ -23,6 +23,7 @@ def main(_):
 
     obs, info = env.reset()
     print("Reset done")
+    input("Press Enter to start recording after reset...")
     transitions = []
     success_count = 0
     success_needed = FLAGS.successes_needed
@@ -30,7 +31,11 @@ def main(_):
     trajectory = []
     returns = 0
     # Create the dual viewer
-    dual_viewer = DualMujocoViewer(env.unwrapped.model, env.unwrapped.data)
+    dual_viewer = DualMujocoViewer(
+        env.unwrapped.model,
+        env.unwrapped.data,
+        camera_ids=getattr(env.unwrapped, "camera_id", None),
+    )
 
     print("Press shift to start recording.\nIf your controller is not working check controller_type (default is xbox) is configured in examples/experiments/pick_cube_sim/config.py")
     with dual_viewer as viewer:
@@ -67,6 +72,7 @@ def main(_):
                 trajectory = []
                 returns = 0
                 obs, info = env.reset()
+                input("Press Enter to continue after reset...")
             if success_count >= success_needed:
                 break
 

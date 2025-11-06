@@ -6,10 +6,9 @@ from gymnasium import spaces
 
 from franka_env.envs.wrappers import (
     Quat2EulerWrapper,
-    JoystickIntervention,
+    SpacemouseIntervention,
     MultiCameraBinaryRewardClassifierWrapper,
     GripperCloseEnv,
-    ControllerType
 )
 
 from experiments.pick_cube_sim.wrapper import GripperPenaltyWrapper
@@ -24,10 +23,11 @@ from franka_sim.envs.panda_pick_gym_env import PandaPickCubeGymEnv
 
 
 class TrainConfig(DefaultTrainingConfig):
-    controller_type = ControllerType.XBOX
-    image_keys = ["front", "wrist"]
+    image_keys = ["front", "wrist", "side"]
     classifier_keys = ["front", "wrist"]
-    proprio_keys = ["tcp_pose", "tcp_vel", "gripper_pose"]
+    proprio_keys = ["tcp_pose", "tcp_vel", "tcp_force", "tcp_torque", "gripper_pose"]
+    spacemouse_scale = 0.1
+
     buffer_period = 2000
     replay_buffer_capacity = 50000
     batch_size = 256
@@ -40,9 +40,15 @@ class TrainConfig(DefaultTrainingConfig):
     classifier = False
 
     def get_environment(self, fake_env=False, save_video=False, classifier=False):
-        env = PandaPickCubeGymEnv(render_mode="human", image_obs=True, reward_type="sparse", time_limit=100.0, control_dt=0.1)
+        env = PandaPickCubeGymEnv(
+            render_mode="human",
+            image_obs=True,
+            reward_type="sparse",
+            time_limit=50.0,
+            control_dt=0.1,
+        )
         if not fake_env:
-            env = JoystickIntervention(env=env, controller_type=self.controller_type)
+            env = SpacemouseIntervention(env, scale=self.spacemouse_scale)
         env = RelativeFrame(env)
         env = Quat2EulerWrapper(env)
         env = SERLObsWrapper(env, proprio_keys=self.proprio_keys)

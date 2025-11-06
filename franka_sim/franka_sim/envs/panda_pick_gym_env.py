@@ -21,7 +21,7 @@ from franka_sim.mujoco_gym_env import GymRenderingSpec, MujocoGymEnv
 
 _HERE = Path(__file__).parent
 _XML_PATH = _HERE / "xmls" / "arena.xml"
-_PANDA_HOME = np.asarray((0, -0.785, 0, -2.35, 0, 1.57, np.pi / 4))
+_PANDA_HOME = np.asarray((-0.048753282077235276, -0.6043394270168616, 0.127422265304034, -2.928536252835166, -0.002194369054961414, 2.309420641403586, 0.8488476848979466))
 _CARTESIAN_BOUNDS = np.asarray([[0.2, -0.3, 0], [0.6, 0.3, 0.5]])
 _SAMPLING_BOUNDS = np.asarray([[0.3, -0.15], [0.5, 0.15]])
 
@@ -33,9 +33,9 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
         self,
         action_scale: np.ndarray = np.asarray([0.05, 1]),
         seed: int = 0,
-        control_dt: float = 0.02,
+        control_dt: float = 0.1, #0.02
         physics_dt: float = 0.002,
-        time_limit: float = 20.0,
+        time_limit: float = 10.0,# 20
         render_spec: GymRenderingSpec = GymRenderingSpec(),
         render_mode: Literal["rgb_array", "human"] = "rgb_array",
         image_obs: bool = False,
@@ -62,11 +62,23 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
         }
 
         self.render_mode = render_mode
-        camera_name_1 = "front"
-        camera_name_2 = "handcam_rgb"
-        camera_id_1 = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name_1)
-        camera_id_2 = mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name_2)
-        self.camera_id = (camera_id_1, camera_id_2)
+        camera_config = [
+            ("front", "front"),
+            ("handcam_rgb", "wrist"),
+            ("side", "side"),
+        ]
+        self.camera_ids = []
+        self.camera_keys = []
+        for cam_name, obs_key in camera_config:
+            try:
+                cam_id = mujoco.mj_name2id(
+                    self._model, mujoco.mjtObj.mjOBJ_CAMERA, cam_name
+                )
+            except ValueError:
+                continue
+            self.camera_ids.append(cam_id)
+            self.camera_keys.append(obs_key)
+        self.camera_id = tuple(self.camera_ids)
         self.image_obs = image_obs
         
         # Caching.
@@ -78,6 +90,7 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
         )
         self._gripper_ctrl_id = self._model.actuator("fingers_actuator").id
         self._pinch_site_id = self._model.site("pinch").id
+        self._pinch_body_id = self._model.site_bodyid[self._pinch_site_id]
         self._block_z = self._model.geom("block").size[2]
 
         self.observation_space = spaces.Dict(
@@ -93,12 +106,27 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
                         "gripper_pose": spaces.Box(
                             -1, 1, shape=(1,), dtype=np.float32
                         ),
+                        "tcp_force": spaces.Box(
+                            -np.inf, np.inf, shape=(3,), dtype=np.float32
+                        ),
+                        "tcp_torque": spaces.Box(
+                            -np.inf, np.inf, shape=(3,), dtype=np.float32
+                        ),
                     }
                 ),
             }
         )
 
         if self.image_obs:
+            image_spaces = {
+                key: spaces.Box(
+                    low=0,
+                    high=255,
+                    shape=(render_spec.height, render_spec.width, 3),
+                    dtype=np.uint8,
+                )
+                for key in self.camera_keys
+            }
             self.observation_space = spaces.Dict(
                 {
                     "state": spaces.Dict(
@@ -112,24 +140,15 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
                             "gripper_pose": spaces.Box(
                                 -1, 1, shape=(1,), dtype=np.float32
                             ),
-                        }
-                    ),
-                    "images": spaces.Dict(
-                        {
-                            "front": spaces.Box(
-                                low=0,
-                                high=255,
-                                shape=(render_spec.height, render_spec.width, 3),
-                                dtype=np.uint8,
+                            "tcp_force": spaces.Box(
+                                -np.inf, np.inf, shape=(3,), dtype=np.float32
                             ),
-                            "wrist": spaces.Box(
-                                low=0,
-                                high=255,
-                                shape=(render_spec.height, render_spec.width, 3),
-                                dtype=np.uint8,
+                            "tcp_torque": spaces.Box(
+                                -np.inf, np.inf, shape=(3,), dtype=np.float32
                             ),
                         }
                     ),
+                    "images": spaces.Dict(image_spaces),
                 }
             )
 
@@ -225,11 +244,9 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
 
     def render(self):
         rendered_frames = []
-        for cam_id in self.camera_id:
+        for cam_id in self.camera_ids:
             self._viewer.update_scene(self.data, camera=cam_id)
-            rendered_frames.append(
-                self._viewer.render()
-            )
+            rendered_frames.append(self._viewer.render())
         return rendered_frames
 
 
@@ -251,9 +268,15 @@ class PandaPickCubeGymEnv(MujocoGymEnv):
         )
         obs["state"]["gripper_pose"] = gripper_pose
 
+        wrench = self._data.cfrc_ext[self._pinch_body_id]
+        obs["state"]["tcp_force"] = wrench[:3].astype(np.float32)
+        obs["state"]["tcp_torque"] = wrench[3:].astype(np.float32)
+
         if self.image_obs:
             obs["images"] = {}
-            obs["images"]["front"], obs["images"]["wrist"] = self.render()
+            frames = self.render()
+            for key, frame in zip(self.camera_keys, frames):
+                obs["images"][key] = frame
         else:
             block_pos = self._data.sensor("block_pos").data.astype(np.float32)
             obs["state"]["block_pos"] = block_pos

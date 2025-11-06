@@ -29,7 +29,11 @@ m = env.unwrapped.model
 d = env.unwrapped.data
 
 # Create the dual viewer
-dual_viewer = DualMujocoViewer(env.unwrapped.model, env.unwrapped.data)
+dual_viewer = DualMujocoViewer(
+    env.unwrapped.model,
+    env.unwrapped.data,
+    camera_ids=getattr(env.unwrapped, "camera_id", None),
+)
 
 # intervene on position control
 with dual_viewer as viewer:
